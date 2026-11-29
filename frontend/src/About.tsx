@@ -115,7 +115,7 @@ function SetupRules() {
     <ul>
       <li>Under <strong>Administration → Query model</strong>, enter the provider’s model ID and API key if required. For Ollama running on the Docker Desktop host, use an installed model name and <code>http://host.docker.internal:11434/v1</code>. Click <strong>Test model</strong> and then <strong>Save model</strong>.</li>
       <li>The model receives the question, engine name, and scoped schema metadata. Keep secrets out of prompts.</li>
-      <li>Use <strong>Query cache</strong> to reuse successful read plans. Use <strong>Saved queries</strong> to map recurring phrases to read plans for a connection.</li>
+      <li>Open <strong>Query library</strong> to manage the repeat-question cache and create saved mappings for recurring questions.</li>
     </ul>
 
     <h3>Deploy beyond the local demo</h3>

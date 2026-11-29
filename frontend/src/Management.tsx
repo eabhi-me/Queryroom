@@ -4,7 +4,6 @@ import { api, engineNames, errorMessage, when } from './api'
 import type { ApprovalOverview, Audit, Connection, Engine, Grant, Metrics, Role, Run, TlsMode, User } from './api'
 import { Preview, Status } from './Query'
 import { ModelAdministration } from './ModelSettings'
-import { QueryCacheAdministration, SavedQueryAdministration } from './QueryReuse'
 
 function useData<T>(path: string | null, refresh = 0, pollMs = 0) {
   const [data, setData] = useState<T | null>(null)
@@ -376,7 +375,6 @@ export function Settings({ connections, active, onSaved, onAccessChange, onDelet
   return <div className="settings-grid">
     <div className="settings-stack">
       <ModelAdministration onSaved={() => setVersion((value) => value + 1)} />
-      <QueryCacheAdministration onChange={() => setVersion((value) => value + 1)} />
       <Collection title="Database connection">
         <div className="form-select"><label>Connection<select value={selected} onChange={(event) => {
           setSelected(event.target.value); setSaved('')
@@ -389,8 +387,6 @@ export function Settings({ connections, active, onSaved, onAccessChange, onDelet
           setSelected(item.id); setSaved('Connection saved.'); setVersion((value) => value + 1); onSaved(item)
         }} />
       </Collection>
-      {connection && <SavedQueryAdministration key={connection.id} connection={connection}
-        onChange={() => setVersion((value) => value + 1)} />}
       <Access key={selected} connection={connection} onChanged={() => {
         setVersion((value) => value + 1)
         onAccessChange()

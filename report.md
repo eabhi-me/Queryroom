@@ -6,7 +6,7 @@ Workspace reviewed on 29 November 2026.
 
 Queryroom is a FastAPI and React application for querying PostgreSQL, MySQL, and MongoDB. A user can ask a question, enter a manual query, or edit a generated draft. Queryroom validates the draft against the connection’s schema and field permissions, then shows a preview. Reads run on demand. Supported single-record writes go through a separate approval workflow.
 
-The frontend includes Query workspace, History, Approvals, Performance, Administration, and About. Administrators manage database connections, users, roles, model providers, saved question mappings, the query cache, and the audit log. The [About page](frontend/src/About.tsx) provides the in-app manual. The [database connection guide](DATABASE_CONNECTION_GUIDE.md) covers Windows, LAN, cloud, and Atlas connections.
+The frontend includes Query workspace, History, Approvals, Performance, Query library, Administration, and About. Administrators manage saved question mappings and the cache in Query library, and connections, users, roles, model providers, and audit events in Administration. The [About page](frontend/src/About.tsx) provides the in-app manual. The [database connection guide](DATABASE_CONNECTION_GUIDE.md) covers Windows, LAN, cloud, and Atlas connections.
 
 ## Architecture
 

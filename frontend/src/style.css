@@ -144,6 +144,11 @@ td:last-child, th:last-child { padding-right: 21px; }
 .settings-form { display: grid; gap: 12px; justify-items: start; }
 .settings-form label, .form-select label, .signin-card label { display: grid; gap: 5px; font-size: 12px; color: #34455d; font-weight: 650; width: 100%; }
 .settings-form .checkbox { display: flex; align-items: center; gap: 6px; }
+.query-starters { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 10px 13px; }
+.query-starters summary { color: #274677; font-size: 13px; font-weight: 650; }
+.query-starters[open] summary { margin-bottom: 10px; }
+.query-starter-fields { display: grid; gap: 10px; justify-items: start; }
+.query-library-links a { color: var(--primary); }
 .model-form-fields { display: grid; gap: 12px; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
 .model-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .connection-delete { display: grid; gap: 10px; }

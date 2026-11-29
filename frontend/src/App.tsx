@@ -5,13 +5,15 @@ import type { Connection, Run, User } from './api'
 import { About } from './About'
 import { Approvals, History, Performance, Settings } from './Management'
 import { QueryWorkspace } from './Query'
+import { QueryLibrary } from './QueryReuse'
 
-type View = 'query' | 'history' | 'approvals' | 'metrics' | 'settings' | 'about'
+type View = 'query' | 'history' | 'approvals' | 'metrics' | 'library' | 'settings' | 'about'
 const views: { id: View; label: string; icon: string; title: string; description: string }[] = [
   { id: 'query', label: 'Query workspace', icon: '⌘', title: 'Query workspace', description: 'Ask questions and explore your database.' },
   { id: 'history', label: 'History', icon: '◷', title: 'Query history', description: 'Review your generated queries and execution outcomes.' },
   { id: 'approvals', label: 'Approvals', icon: '✓', title: 'Approvals', description: 'Review pending changes and track your requests.' },
   { id: 'metrics', label: 'Performance', icon: '▥', title: 'Performance', description: 'Track query latency and execution outcomes.' },
+  { id: 'library', label: 'Query library', icon: '≡', title: 'Query library', description: 'Reuse common queries and reduce model calls.' },
   { id: 'settings', label: 'Administration', icon: '⚙', title: 'Administration', description: 'Manage the query model, database connections, and access.' },
   { id: 'about', label: 'About', icon: 'ⓘ', title: 'About Queryroom', description: 'Learn how to query, connect, and configure your databases.' },
 ]
@@ -125,7 +127,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     <main className="main">
       <header className={tab === 'about' ? 'topbar about-topbar' : 'topbar'}>
         <div className="breadcrumbs">Workspace <span>/</span> <strong>{current.label}</strong></div>
-        {connections.length > 0 && tab !== 'approvals' && tab !== 'about' && <label className="connection-picker">
+        {connections.length > 0 && tab !== 'approvals' && tab !== 'about' && (tab !== 'library' || user.is_admin) && <label className="connection-picker">
           <span>Connection</span>
           <select value={selected} onChange={(event) => { setSelected(event.target.value); setInitialRun(null) }}>
             {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -141,6 +143,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         {tab === 'history' && connection && canRead && <History connection={connection} refresh={refresh} onOpen={(run) => void openRun(run)} />}
         {tab === 'metrics' && connection && <Performance connection={connection} refresh={refresh} />}
         {tab === 'approvals' && <Approvals connections={connections} refresh={refresh} onChange={changed} />}
+        {tab === 'library' && <QueryLibrary connection={connection} canAdminister={user.is_admin} />}
         {tab === 'about' && <About canAdminister={user.is_admin} onOpenQuery={() => {
           setInitialRun(null); setTab('query')
         }} onOpenAdministration={() => setTab('settings')} />}

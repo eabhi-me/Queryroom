@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
-import type { Connection, QueryCacheSettings, QuerySuggestion, SavedQuery } from './api'
+import type { Connection, QueryCacheSettings, QuerySuggestion, SavedQuery, Schema } from './api'
 
-export function QueryCacheAdministration({ onChange }: { onChange: () => void }) {
+function QueryCacheAdministration() {
   const [settings, setSettings] = useState<QueryCacheSettings | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -28,7 +28,6 @@ export function QueryCacheAdministration({ onChange }: { onChange: () => void })
       })
       setSettings(next)
       setNotice(clear ? 'Cache reset. New runs will refill it.' : 'Query cache settings saved.')
-      onChange()
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -39,7 +38,7 @@ export function QueryCacheAdministration({ onChange }: { onChange: () => void })
   return <section className="card">
     <div className="card-heading"><h2>Query cache</h2></div>
     {settings ? <form className="settings-form" onSubmit={(event) => void submit(event)}>
-      {!settings.available && <p className="subtle">Redis is required to cache plans.</p>}
+      {!settings.available && <p className="subtle">Connect Redis to cache plans. Saved query mappings are available now.</p>}
       <label className="checkbox"><input type="checkbox" checked={settings.enabled}
         onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })} />
         Cache repeat questions
@@ -69,7 +68,75 @@ function emptyDraft(connection: Connection): MappingDraft {
   }
 }
 
-export function SavedQueryAdministration({ connection, onChange }: { connection: Connection; onChange: () => void }) {
+function StarterQueries({ connection, disabled, onUse }: {
+  connection: Connection; disabled: boolean; onUse: (draft: MappingDraft) => void
+}) {
+  const [schema, setSchema] = useState<Schema | null>(null)
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState(false)
+  const [kind, setKind] = useState('count')
+  const [selected, setSelected] = useState('')
+  const [selectedField, setSelectedField] = useState('')
+  const object = selected || Object.keys(schema ?? {})[0] || ''
+  const table = schema?.[object]
+  const columns = Object.keys(table?.fields ?? {})
+  const field = selectedField || columns[0] || ''
+
+  useEffect(() => {
+    if (!open || schema) return
+    const controller = new AbortController()
+    setError('')
+    api<Schema>('/connections/' + connection.id + '/schema', 'GET', undefined, controller.signal)
+      .then(setSchema).catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason)) })
+    return () => controller.abort()
+  }, [connection.id, open, schema])
+
+  function useStarter() {
+    if (!table || (kind === 'filter' && !field)) return
+    const count = kind === 'count'
+    const filtered = kind === 'filter'
+    const prefix = count ? 'Count ' : filtered ? 'Filter ' : 'List '
+    const name = (prefix + object + (filtered ? ' by ' + field : '')).slice(0, 100)
+    const phrases = count ? ['Count ' + object, 'How many rows are in ' + object + '?']
+      : filtered ? ['Show ' + object + ' where ' + field + ' is {value}', 'Find ' + object + ' with ' + field + ' {value}']
+      : ['List ' + object, 'Show rows from ' + object]
+    const fields = filtered ? [field, ...columns.filter((column) => column !== field)].slice(0, 3) : columns.slice(0, 3)
+    const plan = count ? { object, aggregates: [{ function: 'count', alias: 'row_count' }] } : {
+      object, fields, limit: 10,
+      ...(filtered ? { filters: [{ field, op: 'eq', value: '{value}' }] } : {}),
+      ...(table.primary_key.length ? { order_by: table.primary_key.slice(0, 8).map((key) => ({ field: key, direction: 'asc' })) } : {}),
+    }
+    onUse({ id: null, name, phrases: phrases.join('\n'), plan: JSON.stringify(plan, null, 2), enabled: true })
+  }
+
+  return <details className="query-starters" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>Start from a common query</summary>
+    {error ? <p className="notice error" role="alert">{error}</p>
+      : !schema ? <p className="subtle">Loading the connection schema…</p>
+        : !object ? <p className="subtle">Add readable tables or collections to use a starter.</p>
+          : <div className="query-starter-fields">
+            <label>Starter<select value={kind} disabled={disabled} onChange={(event) => setKind(event.target.value)}>
+              <option value="count">Count rows or documents</option>
+              <option value="list">List up to 10 rows or documents</option>
+              <option value="filter">Filter by a field value</option>
+            </select></label>
+            <label>{connection.engine === 'mongodb' ? 'Collection' : 'Table'}
+              <select value={object} disabled={disabled} onChange={(event) => { setSelected(event.target.value); setSelectedField('') }}>
+                {Object.keys(schema).map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            {kind === 'filter' && <label>Filter field
+              <select value={field} disabled={disabled} onChange={(event) => setSelectedField(event.target.value)}>
+                {columns.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>}
+            <button className="button secondary" type="button" disabled={disabled || (kind === 'filter' && !field)}
+              onClick={useStarter}>Use starter</button>
+          </div>}
+  </details>
+}
+
+function SavedQueryAdministration({ connection }: { connection: Connection }) {
   const base = '/query-reuse/connections/' + connection.id
   const [rows, setRows] = useState<SavedQuery[]>([])
   const [suggestions, setSuggestions] = useState<QuerySuggestion[]>([])
@@ -122,7 +189,6 @@ export function SavedQueryAdministration({ connection, onChange }: { connection:
       setRows((previous) => [...previous.filter((entry) => entry.id !== row.id), row])
       setDraft(emptyDraft(connection))
       setNotice('Saved query mapping updated.')
-      onChange()
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -140,7 +206,6 @@ export function SavedQueryAdministration({ connection, onChange }: { connection:
       setRows((previous) => previous.filter((row) => row.id !== draft.id))
       setDraft(emptyDraft(connection))
       setNotice('Saved query mapping removed.')
-      onChange()
     } catch (reason) {
       setError(errorMessage(reason))
     } finally {
@@ -171,6 +236,11 @@ export function SavedQueryAdministration({ connection, onChange }: { connection:
             {suggestions.map((row, index) => <option value={index} key={row.question}>{row.question} · {row.count} runs</option>)}
           </select>
         </label>}
+        <StarterQueries connection={connection} disabled={busy} onUse={(starter) => {
+          setError('')
+          setNotice('Starter loaded. Review the phrases and plan, then save the mapping.')
+          setDraft(starter)
+        }} />
         <label>Name<input value={draft.name} required maxLength={100} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
         <label>Matching phrases, one per line
           <textarea value={draft.phrases} rows={3} required maxLength={1287} placeholder={'Show orders with status {status}\nList {status} orders'}
@@ -191,4 +261,30 @@ export function SavedQueryAdministration({ connection, onChange }: { connection:
         {notice && <p className="notice" role="status">{notice}</p>}
       </form>}
   </section>
+}
+
+export function QueryLibrary({ connection, canAdminister }: { connection?: Connection; canAdminister: boolean }) {
+  return <div className={canAdminister ? 'settings-grid' : 'about'}>
+    {canAdminister && <div className="settings-stack">
+      {connection ? <SavedQueryAdministration key={connection.id} connection={connection} />
+        : <section className="card empty">Add a database connection in Administration to save reusable queries.</section>}
+      <QueryCacheAdministration />
+    </div>}
+    <section className="card about-card" aria-labelledby="reuse-help">
+      <h2 id="reuse-help">How Queryroom skips model calls</h2>
+      <ol>
+        <li><strong>Saved queries.</strong> Queryroom checks administrator-defined phrases first. One mapping can accept multiple phrases and a typed value, such as <code>Show orders where status is {'{value}'}</code>. Mappings are stored per connection in PostgreSQL and work with Redis disabled.</li>
+        <li><strong>Repeat-question cache.</strong> An eligible successful generated read is stored as an encrypted plan. The key includes the exact question, user, connection revision, and schema. The default expiry is 24 hours. Relative-date questions bypass this cache.</li>
+        <li><strong>Model.</strong> If neither source produces a valid plan, Queryroom asks the configured model. Every reused plan still goes through validation and preview. Running it fetches fresh data.</li>
+      </ol>
+      <h3>Save a query people ask often</h3>
+      <p>An administrator can choose a recent read or use a starter for counting, listing, or filtering an actual table or collection. Review the JSON plan, enter one matching phrase per line, and click <strong>Save mapping</strong>. Ask a matching question in the Query workspace to see the <strong>Saved query</strong> label. <strong>Performance</strong> shows saved-query and cache hits.</p>
+      <h3>Reference guides</h3>
+      <ul className="query-library-links">
+        <li><a href="https://www.postgresql.org/docs/16/sql-select.html">PostgreSQL SELECT</a></li>
+        <li><a href="https://dev.mysql.com/doc/refman/8.4/en/select.html">MySQL SELECT</a></li>
+        <li><a href="https://www.mongodb.com/docs/manual/reference/operator/aggregation/match/">MongoDB filters and counting</a></li>
+      </ul>
+    </section>
+  </div>
 }
