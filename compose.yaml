@@ -1,0 +1,122 @@
+services:
+  platform:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: workspace
+      POSTGRES_PASSWORD: ${PLATFORM_DB_PASSWORD:?Run the local environment setup script}
+      POSTGRES_DB: workspace
+    volumes:
+      - platform-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U workspace -d workspace"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  demo-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: demo-admin
+      POSTGRES_DB: workspace_demo
+    volumes:
+      - demo-postgres-data:/var/lib/postgresql/data
+      - ./fixtures/postgres.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d workspace_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  demo-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: demo-admin
+      MYSQL_DATABASE: workspace_demo
+    volumes:
+      - demo-mysql-data:/var/lib/mysql
+      - ./fixtures/mysql.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 45
+  demo-mongo:
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: demo-admin
+      MONGO_INITDB_DATABASE: workspace_demo
+    volumes:
+      - demo-mongo-data:/data/db
+      - ./fixtures/mongodb.js:/docker-entrypoint-initdb.d/10-demo.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "mongodb://demo_reader:demo-read@demo-mongo:27017/workspace_demo", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 4s
+      timeout: 4s
+      retries: 30
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      DATABASE_URL: postgresql+psycopg://workspace:${PLATFORM_DB_PASSWORD}@platform:5432/workspace
+      REDIS_URL: redis://redis:6379/0
+      CREDENTIAL_KEYS: ${CREDENTIAL_KEYS:?Run the local environment setup script}
+      BOOTSTRAP_USERNAME: ${BOOTSTRAP_USERNAME:-admin}
+      BOOTSTRAP_PASSWORD: ${BOOTSTRAP_PASSWORD:?Run the local environment setup script}
+      DEMO_REVIEWER_PASSWORD: ${DEMO_REVIEWER_PASSWORD:-}
+      ENABLE_DEMO_SEED: ${ENABLE_DEMO_SEED:-true}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      ALLOW_INSECURE_TARGETS: ${ALLOW_INSECURE_TARGETS:-true}
+    depends_on:
+      platform:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 4s
+      timeout: 4s
+      retries: 30
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+    environment:
+      LIVE_DATABASES: "1"
+      LIVE_API_URL: http://api:8000
+      CREDENTIAL_KEYS: ${CREDENTIAL_KEYS:?Run the local environment setup script}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LIVE_ADMIN_USERNAME: ${BOOTSTRAP_USERNAME:-admin}
+      LIVE_ADMIN_PASSWORD: ${BOOTSTRAP_PASSWORD:?Run the local environment setup script}
+      LIVE_REVIEWER_PASSWORD: ${DEMO_REVIEWER_PASSWORD:-}
+    depends_on:
+      api:
+        condition: service_healthy
+      demo-postgres:
+        condition: service_healthy
+      demo-mysql:
+        condition: service_healthy
+      demo-mongo:
+        condition: service_healthy
+volumes:
+  platform-data:
+  demo-postgres-data:
+  demo-mysql-data:
+  demo-mongo-data:
