@@ -1,3 +1,5 @@
+param([string] $SupportUrl = '')
+
 $ErrorActionPreference = 'Stop'
 
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -56,6 +58,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to bundle the Windows desktop application.' }
 
     Copy-Item -LiteralPath 'WINDOWS_DESKTOP.md' -Destination $app
+    Copy-Item -LiteralPath 'scripts/Start-Local.cmd' -Destination $app
+    if ($SupportUrl) {
+        $endpoint = $null
+        if (-not [Uri]::TryCreate($SupportUrl, [UriKind]::Absolute, [ref]$endpoint) -or
+            $endpoint.Scheme -ne 'https' -or $endpoint.UserInfo -or $endpoint.Query -or $endpoint.Fragment) {
+            throw 'SupportUrl must be an HTTPS URL without credentials, query, or fragment.'
+        }
+        Set-Content -LiteralPath (Join-Path $app 'support-url.txt') -Value $endpoint.AbsoluteUri -Encoding utf8NoBOM
+    }
     $installedBytes = (Get-ChildItem -LiteralPath $app -Recurse -File -Force | Measure-Object -Property Length -Sum).Sum
     $candidate = Join-Path $stage 'Queryroom-Windows-x64.zip'
     Compress-Archive -LiteralPath $app -DestinationPath $candidate

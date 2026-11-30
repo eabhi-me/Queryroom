@@ -9,6 +9,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -40,7 +41,7 @@ async def bootstrap(sessions, settings):
         await db.commit()
 
 
-def create_app(settings: Settings | None = None, *, checkpointer=None, generator=None):
+def create_app(settings: Settings | None = None, *, checkpointer=None, generator=None, optional_redis=False):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         config = settings or Settings()
@@ -50,11 +51,17 @@ def create_app(settings: Settings | None = None, *, checkpointer=None, generator
             stack.push_async_callback(database.dispose)
             app.state.sessions = async_sessionmaker(database, expire_on_commit=False)
             app.state.settings = config
-            cache = Redis.from_url(config.redis_url, socket_timeout=2, socket_connect_timeout=2) if config.redis_url else None
-            app.state.redis = cache
-            if cache is not None:
-                stack.push_async_callback(cache.aclose)
-                await cache.ping()
+            app.state.redis = None
+            if config.redis_url:
+                try:
+                    cache = Redis.from_url(config.redis_url, socket_timeout=2, socket_connect_timeout=2)
+                    stack.push_async_callback(cache.aclose)
+                    await cache.ping()
+                except (RedisError, ValueError):
+                    if not optional_redis:
+                        raise
+                else:
+                    app.state.redis = cache
             storage = checkpointer
             if storage is None and make_url(config.database_url).get_backend_name() == "postgresql":
                 url = make_url(config.database_url)
@@ -73,7 +80,7 @@ def create_app(settings: Settings | None = None, *, checkpointer=None, generator
             await bootstrap(app.state.sessions, config)
             yield
 
-    service = FastAPI(title="Database Workspace", version="0.1.0", lifespan=lifespan)
+    service = FastAPI(title="Database Workspace", version="0.1.1", lifespan=lifespan)
     service.include_router(router)
     service.include_router(model_settings_router)
     service.include_router(query_reuse_router)

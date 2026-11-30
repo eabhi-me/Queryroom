@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { DesktopFeedback } from './DesktopFeedback'
 
 const sections = [
   ['features', 'Features'],
   ['manual', 'User manual'],
   ['connections', 'Connection guide'],
   ['rules', 'Setup rules'],
+  ['feedback', 'Feedback'],
 ] as const
 
 const features = [
@@ -139,6 +141,7 @@ export function About({ canAdminister, onOpenQuery, onOpenAdministration }: {
       {selected === 'manual' && <UserManual onOpenQuery={onOpenQuery} />}
       {selected === 'connections' && <ConnectionGuide />}
       {selected === 'rules' && <SetupRules />}
+      {selected === 'feedback' && <DesktopFeedback canAdminister={canAdminister} />}
       {canAdminister && (selected === 'connections' || selected === 'rules') &&
         <button className="button secondary" type="button" onClick={onOpenAdministration}>Open Administration</button>}
     </section>

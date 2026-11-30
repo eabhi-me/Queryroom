@@ -19,6 +19,8 @@ The bundle includes the Python runtime, backend packages, and built React fronte
 1. Open **Queryroom.exe**. It creates the local settings and the SQLite workspace in `%LOCALAPPDATA%\Queryroom`, then opens the workspace as the local administrator.
 2. To query an external database, open **Administration → Database connection → New connection**. Add and test a read connection whenever you’re ready. The local workspace stores your connections, query history, and saved mappings across restarts.
 
+To open SQLite for one launch with an existing PostgreSQL setting, double-click **Start-Local.cmd** inside the extracted folder. Keep the entire ZIP together. Close other Queryroom windows first so the local port is free.
+
 ## Use PostgreSQL for workspace storage
 
 1. Create a dedicated PostgreSQL database and a login that owns it. Start the Windows PostgreSQL service if the server is local.
@@ -43,3 +45,21 @@ Back up and restore the existing **platform PostgreSQL database** to a PostgreSQ
 ## Build the bundle
 
 From the source checkout on Windows x64, run `.\scripts\build-desktop.ps1` in PowerShell with uv and Node.js 22 available. The script packages the locked Python dependencies and frontend build, then creates `dist\Queryroom-Windows-x64.zip` and prints its download and extracted sizes.
+
+## Install counts and feedback
+
+Open **About → Feedback**. The form can open a draft addressed to `0testmailnoreply@gmail.com`. Review and send it from your email app. A build connected to the support service also offers **Send feedback**.
+
+Install reporting starts off. A user can opt in to count one Windows profile. The app sends a randomly generated ID, and the support service stores its hash to deduplicate retries and restarts. The count covers opted-in profiles. GitHub release downloads are a separate metric. The app sends neither credentials nor database details, query text, or device identifiers as part of install reporting.
+
+### Enable the optional support service
+
+Run it on a host with persistent storage and HTTPS termination. Set `QUERYROOM_SUPPORT_DB` to a SQLite file on a persistent volume and run:
+
+~~~powershell
+uv run --locked uvicorn app.support_service:app --host 127.0.0.1 --port 8081 --no-access-log
+~~~
+
+Proxy the service through HTTPS, then put its public URL in the Windows bundle using `.\scripts\build-desktop.ps1 -SupportUrl https://support.example.com`. The bundle stores the public URL in `support-url.txt` next to the EXE. The count is available at `GET /v1/installs`.
+
+For automatic feedback delivery, set `QUERYROOM_SUPPORT_SMTP_HOST`, `QUERYROOM_SUPPORT_SMTP_USER`, and `QUERYROOM_SUPPORT_SMTP_PASSWORD` on the service using your mail provider credentials. The service uses SMTP over TLS on port 465 by default. Set `QUERYROOM_SUPPORT_SMTP_PORT` or `QUERYROOM_SUPPORT_SMTP_FROM` if your provider requires it. Keep the SMTP secret on the server. Feedback sends to the fixed recipient above, with a daily delivery-attempt limit. It does not store submitted messages in SQLite.

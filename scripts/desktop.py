@@ -30,6 +30,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.config import Settings
 from app.connection_errors import connection_error
+from app.desktop_support import register_desktop_support
 from app.main import create_app
 from app.models import User
 from app.security import create_session, db_session
@@ -89,10 +90,10 @@ def local_storage(settings: Settings, directory: Path, *, fallback: bool = False
     })
 
 
-def workspace_settings(config: Path, migrations: Path) -> Settings:
+def workspace_settings(config: Path, migrations: Path, *, force_local: bool = False) -> Settings:
     settings = Settings(_env_file=config, cookie_secure=False, enable_demo_seed=False, desktop_storage=None)
     settings.cipher
-    if not settings.database_url.strip() or "database_url" not in settings.model_fields_set:
+    if force_local or not settings.database_url.strip() or "database_url" not in settings.model_fields_set:
         settings = local_storage(settings, config.parent)
     else:
         try:
@@ -117,8 +118,8 @@ def workspace_settings(config: Path, migrations: Path) -> Settings:
     return settings
 
 
-def make_server(settings: Settings, assets: Path, port: int, local_token: str | None) -> uvicorn.Server:
-    app = create_app(settings)
+def make_server(settings: Settings, assets: Path, port: int, local_token: str | None, data_dir: Path) -> uvicorn.Server:
+    app = create_app(settings, optional_redis=True)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST])
     if local_token:
         @app.post("/api/desktop/session", status_code=204)
@@ -135,6 +136,8 @@ def make_server(settings: Settings, assets: Path, port: int, local_token: str | 
                 raise HTTPException(403, "The local administrator account is unavailable.")
             await create_session(request, response, db, user)
 
+    package_dir = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    register_desktop_support(app, data_dir, package_dir)
     app.mount("/", StaticFiles(directory=assets, html=True), name="desktop")
     return uvicorn.Server(uvicorn.Config(
         app, host=HOST, port=port, http="h11", ws="none", access_log=False, log_config=None,
@@ -211,6 +214,7 @@ def show_desktop(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Queryroom Desktop")
     parser.add_argument("--configure", action="store_true", help="Open the desktop settings")
+    parser.add_argument("--local", action="store_true", help="Open the local SQLite workspace for this launch")
     diagnostic = parser.add_mutually_exclusive_group()
     diagnostic.add_argument("--headless", action="store_true", help="Run only the local API and UI server")
     diagnostic.add_argument("--check-desktop", action="store_true", help="Verify the UI in a hidden WebView2 window")
@@ -241,10 +245,10 @@ def main() -> int:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             listener.bind((HOST, args.port))
             stage = "database"
-            settings = workspace_settings(config, migrations)
+            settings = workspace_settings(config, migrations, force_local=args.local)
             stage = "desktop"
             local_token = secrets.token_urlsafe(32) if settings.desktop_storage and not args.headless else None
-            server = make_server(settings, assets, args.port, local_token)
+            server = make_server(settings, assets, args.port, local_token, args.data_dir)
             if args.headless:
                 run_server(server, listener)
                 if not server.started:
