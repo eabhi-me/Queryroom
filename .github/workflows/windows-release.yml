@@ -1,0 +1,93 @@
+name: Publish Windows desktop bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: ID of the existing draft GitHub release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QUERYROOM_RELEASE_ID: ${{ inputs.release_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+      - name: Check out the draft release source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:QUERYROOM_RELEASE_ID -notmatch '^\d+$') { throw 'The release ID must be numeric.' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:QUERYROOM_RELEASE_ID"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $release = Invoke-RestMethod -Uri $uri -Headers $headers
+          if (-not $release.draft -or $release.target_commitish -notmatch '^[a-f0-9]{40}$') {
+            throw 'Select a draft release targeting a commit SHA.'
+          }
+          git merge-base --is-ancestor $release.target_commitish origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'The release source must belong to main.' }
+          git switch --detach $release.target_commitish
+          exit $LASTEXITCODE
+      - name: Build the desktop bundle
+        shell: pwsh
+        run: .\scripts\build-desktop.ps1
+      - name: Verify, attach, and publish the ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Get-Item -LiteralPath 'dist\Queryroom-Windows-x64.zip'
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
+          try {
+            if (-not $zip.GetEntry('Queryroom/Queryroom.exe') -or -not $zip.GetEntry('Queryroom/Start-Local.cmd')) {
+              throw 'The desktop release is missing a launcher.'
+            }
+            if ($zip.Entries | Where-Object { $_.Name -in @('.env', 'workspace.sqlite3', 'install-sharing.json', 'support-url.txt') }) {
+              throw 'The bundle contains workspace data or an enabled support endpoint.'
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          $hash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:QUERYROOM_RELEASE_ID"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $release = Invoke-RestMethod -Uri $uri -Headers $headers
+          $source = git rev-parse HEAD
+          if (-not $release.draft -or $release.target_commitish -ne $source) {
+            throw 'The draft release changed after the build.'
+          }
+          $asset = $release.assets | Where-Object { $_.name -eq $archive.Name } | Select-Object -First 1
+          if (-not $asset) {
+            $endpoint = [Uri]($release.upload_url -replace '\{.*$','')
+            if ($endpoint.Scheme -ne 'https' -or $endpoint.Host -ne 'uploads.github.com') {
+              throw 'Unexpected GitHub upload host.'
+            }
+            $destination = $endpoint.AbsoluteUri + '?name=' + [Uri]::EscapeDataString($archive.Name)
+            $asset = Invoke-RestMethod -Uri $destination -Method Post -Headers $headers -InFile $archive.FullName -ContentType 'application/zip' -TimeoutSec 120
+          }
+          if ($asset.state -ne 'uploaded' -or $asset.size -ne $archive.Length -or $asset.digest -ne "sha256:$hash") {
+            throw 'The release asset does not match the build.'
+          }
+          $notes = $release.body -replace '(?m)^SHA-256 \*\*Queryroom-Windows-x64\.zip\*\*: [a-f0-9]{64}\r?$', "SHA-256 **Queryroom-Windows-x64.zip**: $hash"
+          $payload = @{ draft = $false; make_latest = 'true'; body = $notes } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri $uri -Method Patch -Headers $headers -ContentType 'application/json' -Body $payload |
+            Select-Object tag_name, html_url, draft
