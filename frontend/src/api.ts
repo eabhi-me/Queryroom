@@ -1,4 +1,4 @@
-export type User = { id: string; username: string; is_admin: boolean }
+export type User = { id: string; username: string; is_admin: boolean; desktop_storage?: 'local' | 'fallback' }
 export type Engine = 'postgresql' | 'mysql' | 'mongodb'
 export type TlsMode = 'auto' | 'verify' | 'local'
 export type Role = 'reader' | 'requester' | 'approver'

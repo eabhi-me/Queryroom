@@ -77,6 +77,17 @@ def user_view(user):
     return {"id": user.id, "username": user.username, "is_admin": user.is_admin}
 
 
+def session_view(user, settings):
+    result = user_view(user)
+    if settings.desktop_storage:
+        result["desktop_storage"] = settings.desktop_storage
+    return result
+
+
+def can_write_target(settings, connection):
+    return not settings.desktop_storage and bool(connection.write_secret)
+
+
 def connection_view(connection, roles=()):
     return {
         "id": connection.id, "name": connection.name, "engine": connection.engine,
@@ -117,6 +128,8 @@ def decrypt(settings, value):
 
 
 def open_connector(settings, connection, *, write=False):
+    if write and not can_write_target(settings, connection):
+        raise PolicyError("This workspace is read-only")
     secret = connection.write_secret if write else connection.read_secret
     if not secret:
         raise PolicyError("This connection is read-only")
@@ -161,12 +174,12 @@ async def login(data: Login, request: Request, response: Response, db: AsyncSess
     await rate_limit(request, "login:" + hashlib.sha256(address.encode()).hexdigest(), 12, 60)
     user = await validate_login(db, data.username, password)
     await create_session(request, response, db, user)
-    return user_view(user)
+    return session_view(user, request.app.state.settings)
 
 
 @router.get("/session")
-async def session(user: User = Depends(current_user)):
-    return user_view(user)
+async def session(request: Request, user: User = Depends(current_user)):
+    return session_view(user, request.app.state.settings)
 
 
 @router.delete("/session", status_code=204)
@@ -225,10 +238,12 @@ def resolve_read_url(data, settings, record):
 
 async def store_connection(data, request, admin, db, record=None):
     settings = request.app.state.settings
+    if settings.desktop_storage and data.write_dsn:
+        raise HTTPException(422, "Approval-gated writes require PostgreSQL as the desktop workspace store.")
     read = resolve_read_url(data, settings, record)
     changed_target = record and (record.engine != data.engine or record.namespace != data.namespace)
     write = data.write_dsn.get_secret_value().strip() if data.write_dsn else None
-    if not write and record and not changed_target and not data.disable_writes and record.write_secret:
+    if not write and record and not changed_target and not data.disable_writes and can_write_target(settings, record):
         try:
             write = settings.cipher.decrypt(record.write_secret.encode()).decode()
         except InvalidToken as exc:

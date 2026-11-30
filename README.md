@@ -4,6 +4,8 @@ Queryroom turns natural-language questions into previewable PostgreSQL, MySQL, a
 
 Open **About** in the workspace for the feature overview, user manual, connection guide, and setup rules.
 
+For the Windows x64 executable bundle, see the [desktop setup and build guide](WINDOWS_DESKTOP.md).
+
 ## Run the local demo
 
 With Python 3.12+ and Docker Compose installed, run from the repository root.

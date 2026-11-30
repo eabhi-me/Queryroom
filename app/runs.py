@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api import decrypt, encrypt, get_catalog, locked_connection, open_connector, rate_limit, router
+from app.api import can_write_target, decrypt, encrypt, get_catalog, locked_connection, open_connector, rate_limit, router
 from app.config import now
 from app.connection_errors import connection_error
 from app.connectors import fingerprint
@@ -101,7 +101,7 @@ async def runtime_plan(request, connection, run):
     if saved.get("schema_signature") != schema_signature(catalog, plan):
         raise ChangedTarget("The database schema changed. Generate a fresh query.")
     try:
-        validate_plan(plan, catalog, connection.engine, bool(connection.write_secret))
+        validate_plan(plan, catalog, connection.engine, can_write_target(settings, connection))
     except PolicyError as exc:
         raise ChangedTarget("The database schema or query policy changed. Generate a fresh query.") from exc
     return plan, catalog
@@ -178,7 +178,7 @@ async def save_draft(
 ):
     settings = request.app.state.settings
     try:
-        validate_plan(plan, catalog, connection.engine, bool(connection.write_secret) and "requester" in roles)
+        validate_plan(plan, catalog, connection.engine, can_write_target(settings, connection) and "requester" in roles)
         target = open_connector(settings, connection)
         try:
             preview = target.preview(plan, catalog)
@@ -230,7 +230,7 @@ async def generate(
     settings = request.app.state.settings
     started = perf_counter()
     catalog = await draft_catalog(request, db, user, connection)
-    writes_allowed = bool(connection.write_secret) and "requester" in roles
+    writes_allowed = can_write_target(settings, connection) and "requester" in roles
     try:
         mapping_id, plan = await match_saved_query(db, settings, connection, catalog, question)
     except PolicyError as exc:
@@ -329,7 +329,7 @@ async def run_read(
         question = decrypt(settings, run.prompt_secret)
         key, ttl = await cache_address(
             request, db, user, connection, question, schema_signature(catalog),
-            bool(connection.write_secret) and "requester" in roles,
+            can_write_target(settings, connection) and "requester" in roles,
         )
         if key == previous_key:
             await cache_plan(request, key, ttl, plan)
@@ -341,7 +341,7 @@ async def request_approval(
     run_id: str, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(db_session),
 ):
     run, connection, roles = await load_run(db, user, run_id)
-    if "requester" not in roles or not connection.write_secret or run.operation == "select":
+    if "requester" not in roles or not can_write_target(request.app.state.settings, connection) or run.operation == "select":
         raise HTTPException(403, "Write requester access and an enabled write connection are required")
     if run.status != "draft":
         raise HTTPException(409, "This query has already been submitted")
@@ -438,6 +438,8 @@ async def decide(
     run_id: str, data: Decision, request: Request, user: User = Depends(current_user),
     db: AsyncSession = Depends(db_session),
 ):
+    if request.app.state.settings.desktop_storage:
+        raise HTTPException(403, "Approval-gated writes require PostgreSQL as the desktop workspace store.")
     run, connection, roles = await load_run(db, user, run_id, review=True)
     if "approver" not in roles or run.user_id == user.id:
         raise HTTPException(403, "A different user with approver access must review this request")

@@ -137,6 +137,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
       <div className="content">
         <header className="page-heading"><h1>{current.title}</h1><p>{current.description}</p></header>
         {error && <p className="notice error" role="alert">{error}</p>}
+        {user.desktop_storage === 'fallback' &&
+          <p className="notice">The configured PostgreSQL workspace is unavailable. You’re using the separate local workspace. Reopen Queryroom after PostgreSQL is available.</p>}
         {tab === 'query' && connection && canRead &&
           <QueryWorkspace key={connection.id + ':' + (initialRun?.id ?? '')} connection={connection} initialRun={initialRun}
             onChange={changed} onOpenApprovals={() => setTab('approvals')} />}
@@ -147,7 +149,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         {tab === 'about' && <About canAdminister={user.is_admin} onOpenQuery={() => {
           setInitialRun(null); setTab('query')
         }} onOpenAdministration={() => setTab('settings')} />}
-        {tab === 'settings' && <Settings key={selected} connections={connections} active={connection} onAccessChange={() => void loadConnections()} onDeleted={(item) => {
+        {tab === 'settings' && <Settings key={selected} connections={connections} active={connection} localWorkspace={Boolean(user.desktop_storage)}
+          onAccessChange={() => void loadConnections()} onDeleted={(item) => {
           setConnections((previous) => previous.filter((entry) => entry.id !== item.id))
           void loadConnections()
         }} onSaved={(item) => {

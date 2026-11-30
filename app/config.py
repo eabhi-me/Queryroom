@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from functools import cached_property
+from typing import Literal
 
 from cryptography.fernet import Fernet, MultiFernet
 from pydantic import Field, SecretStr
@@ -28,6 +29,7 @@ class Settings(BaseSettings):
     allow_insecure_targets: bool = False
     enable_demo_seed: bool = False
     demo_reviewer_password: SecretStr | None = None
+    desktop_storage: Literal["local", "fallback"] | None = None
     llm_model: str = "gpt-4o-mini"
     openai_api_key: SecretStr | None = None
 

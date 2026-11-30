@@ -13,9 +13,13 @@ depends_on = None
 def upgrade():
     op.add_column("connections", sa.Column("tls_mode", sa.String(12), nullable=False, server_default="auto"))
     op.add_column("connections", sa.Column("deleted_at", sa.DateTime(), nullable=True))
-    op.drop_constraint("connections_name_key", "connections", type_="unique")
+    if op.get_context().dialect.name == "sqlite":
+        with op.batch_alter_table("connections", naming_convention={"uq": "%(table_name)s_%(column_0_name)s_key"}) as batch:
+            batch.drop_constraint("connections_name_key", type_="unique")
+    else:
+        op.drop_constraint("connections_name_key", "connections", type_="unique")
     op.create_index("uq_active_connection_name", "connections", ["name"], unique=True,
-                    postgresql_where=sa.text("deleted_at IS NULL"))
+                    postgresql_where=sa.text("deleted_at IS NULL"), sqlite_where=sa.text("deleted_at IS NULL"))
 
 
 def downgrade():
@@ -23,6 +27,7 @@ def downgrade():
         "UPDATE connections SET name = 'deleted-' || id WHERE deleted_at IS NOT NULL"
     ))
     op.drop_index("uq_active_connection_name", table_name="connections")
-    op.create_unique_constraint("connections_name_key", "connections", ["name"])
-    op.drop_column("connections", "deleted_at")
-    op.drop_column("connections", "tls_mode")
+    with op.batch_alter_table("connections") as batch:
+        batch.create_unique_constraint("connections_name_key", ["name"])
+        batch.drop_column("deleted_at")
+        batch.drop_column("tls_mode")

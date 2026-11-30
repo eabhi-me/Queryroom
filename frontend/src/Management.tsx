@@ -150,8 +150,8 @@ function ApprovalOutcomes({ title, empty, runs, connectionName }: {
   </Collection>
 }
 
-function ScopeEditor({ connection, onSaved, onDeleted }: {
-  connection?: Connection; onSaved: (connection: Connection) => void; onDeleted: (connection: Connection) => void
+function ScopeEditor({ connection, localWorkspace, onSaved, onDeleted }: {
+  connection?: Connection; localWorkspace: boolean; onSaved: (connection: Connection) => void; onDeleted: (connection: Connection) => void
 }) {
   const formRef = useRef<HTMLFormElement>(null)
   const [engine, setEngine] = useState<Engine>(connection?.engine ?? 'postgresql')
@@ -160,7 +160,7 @@ function ScopeEditor({ connection, onSaved, onDeleted }: {
   const [includeAll, setIncludeAll] = useState(connection?.include_all_objects ?? false)
   const [objectList, setObjectList] = useState(() => Object.entries(connection?.objects ?? {})
     .map(([name, fields]) => name + ': ' + fields.join(', ')).join('\n'))
-  const [writes, setWrites] = useState(connection?.write_enabled ?? false)
+  const [writes, setWrites] = useState(!localWorkspace && Boolean(connection?.write_enabled))
   const [error, setError] = useState('')
   const [tested, setTested] = useState<string[] | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -268,7 +268,8 @@ function ScopeEditor({ connection, onSaved, onDeleted }: {
       placeholder={connection ? 'Leave blank to keep the saved URL' : 'Database URL with read-only credentials'} />
       {engine === 'mongodb' && <span className="subtle">For Atlas, paste the driver URL. Queryroom uses the Database field if the URL has an empty database path.</span>}
     </label>
-    <label className="checkbox"><input type="checkbox" checked={writes} onChange={(event) => setWrites(event.target.checked)} />Enable approval-gated writes</label>
+    {localWorkspace ? <p className="subtle">This local workspace supports reads. For approval-gated writes, open Settings → Edit desktop settings and configure a PostgreSQL workspace.</p> :
+      <label className="checkbox"><input type="checkbox" checked={writes} onChange={(event) => setWrites(event.target.checked)} />Enable approval-gated writes</label>}
     {writes && <label>Write connection URL<input type="password" name="write_dsn" autoComplete="new-password"
       required={!connection?.write_enabled} placeholder={connection?.write_enabled ? 'Leave blank to keep the saved URL' : 'Same database with a separate write account'} /></label>}
     {error && <p className="notice error" role="alert">{error}</p>}
@@ -362,8 +363,8 @@ function Access({ connection, onChanged }: { connection?: Connection; onChanged:
   </Collection>
 }
 
-export function Settings({ connections, active, onSaved, onAccessChange, onDeleted }: {
-  connections: Connection[]; active?: Connection; onSaved: (connection: Connection) => void; onAccessChange: () => void
+export function Settings({ connections, active, localWorkspace, onSaved, onAccessChange, onDeleted }: {
+  connections: Connection[]; active?: Connection; localWorkspace: boolean; onSaved: (connection: Connection) => void; onAccessChange: () => void
   onDeleted: (connection: Connection) => void
 }) {
   const [selected, setSelected] = useState(active?.id ?? '')
@@ -381,7 +382,7 @@ export function Settings({ connections, active, onSaved, onAccessChange, onDelet
         }}><option value="">New connection</option>
           {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
         {saved && <p className="notice" role="status">{saved}</p>}
-        <ScopeEditor key={selected + ':' + version} connection={connection} onDeleted={(item) => {
+        <ScopeEditor key={selected + ':' + version} connection={connection} localWorkspace={localWorkspace} onDeleted={(item) => {
           setSelected(''); setSaved('Connection deleted.'); setVersion((value) => value + 1); onDeleted(item)
         }} onSaved={(item) => {
           setSelected(item.id); setSaved('Connection saved.'); setVersion((value) => value + 1); onSaved(item)

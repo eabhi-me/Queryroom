@@ -430,6 +430,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+desktop = [
+    { name = "aiosqlite" },
+]
 test = [
     { name = "aiosqlite" },
     { name = "pytest" },
@@ -438,6 +441,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiosqlite", marker = "extra == 'desktop'", specifier = ">=0.20" },
     { name = "aiosqlite", marker = "extra == 'test'", specifier = ">=0.20" },
     { name = "alembic", specifier = ">=1.15,<2" },
     { name = "asyncmy", specifier = ">=0.2.10,<0.3" },
@@ -459,7 +463,7 @@ requires-dist = [
     { name = "sqlglot", specifier = ">=26,<31" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
-provides-extras = ["test"]
+provides-extras = ["desktop", "test"]
 
 [[package]]
 name = "distro"
