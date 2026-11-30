@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient, MockTransport, Response
 from app.desktop_support import FEEDBACK_RECIPIENT, register_desktop_support
 from app.security import admin_user, current_user
 from app.support_service import SupportSettings, create_support_service, deliver_feedback
+from scripts.desktop import settings_file, workspace_settings
 
 
 async def test_desktop_sends_one_identifier_only_after_consent(tmp_path, monkeypatch):
@@ -84,3 +85,28 @@ def test_feedback_uses_fixed_recipient_and_daily_limit(tmp_path, monkeypatch):
             assert client.post("/v1/feedback", json={"message": "Sample feedback"}).status_code == 204
         assert client.post("/v1/feedback", json={"message": "Sample feedback"}).status_code == 429
     assert messages == [(FEEDBACK_RECIPIENT, "Queryroom feedback", "Sample feedback")] * 15
+
+
+def test_desktop_uses_postgresql_only_when_explicitly_selected(tmp_path, monkeypatch):
+    file = tmp_path / ".env"
+    settings_file(file)
+    original = file.read_text(encoding="utf-8")
+    url = "postgresql+psycopg://owner:example@127.0.0.1:5432/queryroom"
+    legacy = original.replace("QUERYROOM_WORKSPACE=sqlite\n", "").replace("DATABASE_URL=\n", f"DATABASE_URL={url}\n")
+    file.write_text(legacy, encoding="utf-8")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://other:example@another.example/queryroom")
+    monkeypatch.setenv("REDIS_URL", "redis://another.example/0")
+    calls = []
+    monkeypatch.setattr("scripts.desktop.migrate", lambda _migrations, config: calls.append(config.database_url))
+
+    local = workspace_settings(file, tmp_path)
+    assert local.desktop_storage == "local" and local.redis_url is None
+    assert calls == [local.database_url] and local.database_url.startswith("sqlite+aiosqlite:///")
+    assert file.read_text(encoding="utf-8") == legacy
+
+    file.write_text(legacy + "QUERYROOM_WORKSPACE=postgresql\n", encoding="utf-8")
+    postgres = workspace_settings(file, tmp_path)
+    assert postgres.desktop_storage is None
+    assert calls[-1] == url + "?connect_timeout=5"
+    forced = workspace_settings(file, tmp_path, force_local=True)
+    assert forced.database_url == local.database_url

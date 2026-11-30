@@ -6,7 +6,7 @@ Extract the entire archive and open **Queryroom.exe** inside the **Queryroom** f
 
 | Requirement | Details |
 | --- | --- |
-| Windows | Windows 10 or 11 x64 with the Microsoft Edge WebView2 Runtime and .NET Framework newer than 4.6.2 |
+| Windows | Windows 10 or 11 x64. The desktop window uses WebView2 and .NET Framework newer than 4.6.2. The browser launcher can use your default browser. |
 | Workspace storage | The app starts with an embedded SQLite file. A reachable PostgreSQL workspace store is optional and enables approval-gated writes. |
 | Redis | Optional. Provide a reachable Redis URL to use the repeat-question cache, schema cache, and API rate limits. |
 | Target databases | Register PostgreSQL, MySQL, or MongoDB separately as in the web app. Use an address the Windows machine can reach. |
@@ -19,20 +19,21 @@ The bundle includes the Python runtime, backend packages, and built React fronte
 1. Open **Queryroom.exe**. It creates the local settings and the SQLite workspace in `%LOCALAPPDATA%\Queryroom`, then opens the workspace as the local administrator.
 2. To query an external database, open **Administration → Database connection → New connection**. Add and test a read connection whenever you’re ready. The local workspace stores your connections, query history, and saved mappings across restarts.
 
-To open SQLite for one launch with an existing PostgreSQL setting, double-click **Start-Local.cmd** inside the extracted folder. Keep the entire ZIP together. Close other Queryroom windows first so the local port is free.
+Older profiles open their SQLite workspace until you explicitly select PostgreSQL in desktop settings. **Start-Local.cmd** always selects SQLite for that launch. If the desktop window fails to open, **Start-Browser.cmd** opens the same local workspace in your default browser. Leave the small Queryroom dialog open while using the browser. Close other Queryroom windows first so the local port is free.
 
 ## Use PostgreSQL for workspace storage
 
 1. Create a dedicated PostgreSQL database and a login that owns it. Start the Windows PostgreSQL service if the server is local.
-2. In Queryroom’s desktop menu, choose **Settings → Edit desktop settings**. Set `DATABASE_URL` in that file. URL-encode special characters in the username or password and enter the actual PostgreSQL port.
+2. In Queryroom’s desktop menu, choose **Settings → Edit desktop settings**. Set `QUERYROOM_WORKSPACE=postgresql` and enter `DATABASE_URL`. URL-encode special characters in the username or password and enter the actual PostgreSQL port.
 
    ~~~dotenv
+   QUERYROOM_WORKSPACE=postgresql
    DATABASE_URL=postgresql+psycopg://queryroom:ENCODED_PASSWORD@127.0.0.1:5432/queryroom
    ~~~
 
 3. Keep the generated `CREDENTIAL_KEYS`. Save the settings and reopen Queryroom. For a new PostgreSQL workspace, sign in with `BOOTSTRAP_USERNAME` and `BOOTSTRAP_PASSWORD` from the settings file.
 
-SQLite and PostgreSQL are separate workspace stores. Edit `DATABASE_URL` back to an empty value to reopen the local workspace. If the configured PostgreSQL server is unreachable, Queryroom opens the separate local workspace and displays a notice. It retries the configured PostgreSQL workspace the next time you open the app.
+SQLite and PostgreSQL are separate workspace stores. Set `QUERYROOM_WORKSPACE=sqlite` to reopen the local workspace. If the configured PostgreSQL server is unreachable, Queryroom opens the separate local workspace and displays a notice. It retries the configured PostgreSQL workspace the next time you open the app.
 
 To edit the desktop settings later, open the same file or launch `Queryroom.exe --configure`. A startup error leaves a short diagnostic in `%LOCALAPPDATA%\Queryroom\startup-error.txt`.
 
@@ -40,7 +41,7 @@ To edit the desktop settings later, open the same file or launch `Queryroom.exe 
 
 ## Move an existing Queryroom workspace
 
-Back up and restore the existing **platform PostgreSQL database** to a PostgreSQL endpoint reachable from Windows. Copy the original `CREDENTIAL_KEYS` into the desktop settings so existing connection URLs, provider keys, and query details can be decrypted. Sign in with your existing workspace account. Update saved URLs that use Docker-only service names or `host.docker.internal`. For a target database running directly on your Windows machine, use `127.0.0.1` and its actual port.
+Back up and restore the existing **platform PostgreSQL database** to a PostgreSQL endpoint reachable from Windows. Set `QUERYROOM_WORKSPACE=postgresql` and the restored database URL. Copy the original `CREDENTIAL_KEYS` into the desktop settings so existing connection URLs, provider keys, and query details can be decrypted. Sign in with your existing workspace account. Update saved URLs that use Docker-only service names or `host.docker.internal`. For a target database running directly on your Windows machine, use `127.0.0.1` and its actual port.
 
 ## Build the bundle
 

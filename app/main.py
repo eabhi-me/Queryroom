@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -56,8 +57,9 @@ def create_app(settings: Settings | None = None, *, checkpointer=None, generator
                 try:
                     cache = Redis.from_url(config.redis_url, socket_timeout=2, socket_connect_timeout=2)
                     stack.push_async_callback(cache.aclose)
-                    await cache.ping()
-                except (RedisError, ValueError):
+                    async with asyncio.timeout(3 if optional_redis else None):
+                        await cache.ping()
+                except (RedisError, ValueError, TimeoutError):
                     if not optional_redis:
                         raise
                 else:
@@ -80,7 +82,7 @@ def create_app(settings: Settings | None = None, *, checkpointer=None, generator
             await bootstrap(app.state.sessions, config)
             yield
 
-    service = FastAPI(title="Database Workspace", version="0.1.1", lifespan=lifespan)
+    service = FastAPI(title="Database Workspace", version="0.1.2", lifespan=lifespan)
     service.include_router(router)
     service.include_router(model_settings_router)
     service.include_router(query_reuse_router)

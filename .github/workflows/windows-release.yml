@@ -51,6 +51,9 @@ jobs:
       - name: Build the desktop bundle
         shell: pwsh
         run: .\scripts\build-desktop.ps1
+      - name: Test SQLite startup from the ZIP
+        shell: pwsh
+        run: .\scripts\test-desktop-package.ps1
       - name: Verify, attach, and publish the ZIP
         shell: pwsh
         run: |
@@ -58,7 +61,8 @@ jobs:
           $archive = Get-Item -LiteralPath 'dist\Queryroom-Windows-x64.zip'
           $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
           try {
-            if (-not $zip.GetEntry('Queryroom/Queryroom.exe') -or -not $zip.GetEntry('Queryroom/Start-Local.cmd')) {
+            if (-not $zip.GetEntry('Queryroom/Queryroom.exe') -or -not $zip.GetEntry('Queryroom/Start-Local.cmd') -or
+                -not $zip.GetEntry('Queryroom/Start-Browser.cmd')) {
               throw 'The desktop release is missing a launcher.'
             }
             if ($zip.Entries | Where-Object { $_.Name -in @('.env', 'workspace.sqlite3', 'install-sharing.json', 'support-url.txt') }) {

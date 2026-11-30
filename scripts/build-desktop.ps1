@@ -59,6 +59,7 @@ try {
 
     Copy-Item -LiteralPath 'WINDOWS_DESKTOP.md' -Destination $app
     Copy-Item -LiteralPath 'scripts/Start-Local.cmd' -Destination $app
+    Copy-Item -LiteralPath 'scripts/Start-Browser.cmd' -Destination $app
     if ($SupportUrl) {
         $endpoint = $null
         if (-not [Uri]::TryCreate($SupportUrl, [UriKind]::Absolute, [ref]$endpoint) -or

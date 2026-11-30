@@ -268,7 +268,7 @@ function ScopeEditor({ connection, localWorkspace, onSaved, onDeleted }: {
       placeholder={connection ? 'Leave blank to keep the saved URL' : 'Database URL with read-only credentials'} />
       {engine === 'mongodb' && <span className="subtle">For Atlas, paste the driver URL. Queryroom uses the Database field if the URL has an empty database path.</span>}
     </label>
-    {localWorkspace ? <p className="subtle">This local workspace supports reads. For approval-gated writes, open Settings → Edit desktop settings and configure a PostgreSQL workspace.</p> :
+    {localWorkspace ? <p className="subtle">This local workspace supports reads. For approval-gated writes, open Settings → Edit desktop settings to select PostgreSQL and enter the workspace URL.</p> :
       <label className="checkbox"><input type="checkbox" checked={writes} onChange={(event) => setWrites(event.target.checked)} />Enable approval-gated writes</label>}
     {writes && <label>Write connection URL<input type="password" name="write_dsn" autoComplete="new-password"
       required={!connection?.write_enabled} placeholder={connection?.write_enabled ? 'Leave blank to keep the saved URL' : 'Same database with a separate write account'} /></label>}

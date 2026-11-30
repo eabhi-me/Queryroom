@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 from contextlib import closing
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import uvicorn
 from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
+from dotenv import dotenv_values
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import SecretStr
 from sqlalchemy import select
@@ -29,7 +31,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
 from app.config import Settings
-from app.connection_errors import connection_error
 from app.desktop_support import register_desktop_support
 from app.main import create_app
 from app.models import User
@@ -39,12 +40,17 @@ from app.security import create_session, db_session
 HOST = "127.0.0.1"
 
 
+class LaunchError(RuntimeError):
+    """Startup errors whose messages are safe to show in the desktop dialog."""
+
+
 def settings_file(path: Path) -> None:
     """Create initial settings without overwriting an existing configuration."""
     try:
         with path.open("x", encoding="utf-8") as config:
             config.write(
-                "# Optional PostgreSQL workspace URL. Leave blank for the local workspace.\n"
+                "# SQLite is the local workspace. Switch to postgresql when you want to use DATABASE_URL.\n"
+                "QUERYROOM_WORKSPACE=sqlite\n"
                 "DATABASE_URL=\n"
                 "REDIS_URL=\n"
                 f"CREDENTIAL_KEYS={Fernet.generate_key().decode()}\n"
@@ -91,11 +97,18 @@ def local_storage(settings: Settings, directory: Path, *, fallback: bool = False
 
 
 def workspace_settings(config: Path, migrations: Path, *, force_local: bool = False) -> Settings:
-    settings = Settings(_env_file=config, cookie_secure=False, enable_demo_seed=False, desktop_storage=None)
-    settings.cipher
-    if force_local or not settings.database_url.strip() or "database_url" not in settings.model_fields_set:
-        settings = local_storage(settings, config.parent)
-    else:
+    options = dotenv_values(config)
+    use_postgres = not force_local and (options.get("QUERYROOM_WORKSPACE") or "").strip().casefold() == "postgresql"
+    # Choose a workspace from the desktop file. An inherited web server DATABASE_URL is not a desktop choice.
+    settings = Settings(
+        _env_file=config, database_url=options.get("DATABASE_URL") or "",
+        redis_url=options.get("REDIS_URL") or None, cookie_secure=False, enable_demo_seed=False, desktop_storage=None,
+    )
+    try:
+        settings.cipher
+    except ValueError as exc:
+        raise LaunchError("Queryroom could not read the workspace encryption key. Restore the original CREDENTIAL_KEYS in the desktop settings.") from exc
+    if use_postgres and settings.database_url:
         try:
             database = make_url(settings.database_url)
         except (ArgumentError, ValueError):
@@ -114,6 +127,8 @@ def workspace_settings(config: Path, migrations: Path, *, force_local: bool = Fa
                 settings = local_storage(settings, config.parent, fallback=True)
             else:
                 return settings
+    else:
+        settings = local_storage(settings, config.parent, fallback=use_postgres)
     migrate(migrations, settings)
     return settings
 
@@ -151,11 +166,9 @@ def run_server(server: uvicorn.Server, listener: socket.socket) -> None:
 
 
 def show_desktop(
-    server: uvicorn.Server, listener: socket.socket, data_dir: Path, local_token: str | None, *, check: bool = False,
+    server: uvicorn.Server, listener: socket.socket, data_dir: Path, local_token: str | None,
+    *, check: bool = False, browser: bool = False,
 ) -> None:
-    import webview
-    from webview.menu import Menu, MenuAction
-
     worker = threading.Thread(target=run_server, args=(server, listener), daemon=True)
     worker.start()
     try:
@@ -163,52 +176,59 @@ def show_desktop(
         while not server.started and worker.is_alive() and time.monotonic() < deadline:
             time.sleep(0.1)
         if not server.started:
-            raise RuntimeError("The API could not start. Check the PostgreSQL and Redis settings.")
+            raise LaunchError("The local Queryroom server could not start. The startup log is in the desktop data folder.")
         origin = f"http://{HOST}:{listener.getsockname()[1]}"
-        window = webview.create_window(
-            "Queryroom" + (" — Local workspace" if local_token else ""), origin,
-            width=1280, height=840, min_size=(760, 520), hidden=check,
-        )
-        rendered = threading.Event()
-
-        def open_workspace() -> None:
+        url = f"{origin}/#desktop-session={local_token}" if local_token else origin
+        if not browser:
             try:
-                if not window.events.loaded.wait(15):
-                    return
-                if local_token and window.get_current_url() in {origin, origin + "/"}:
-                    window.evaluate_js("""
-                        fetch('/api/session').then(session => {
-                          if (session.status !== 401) return;
-                          fetch('/api/desktop/session', {
-                            method: 'POST',
-                            headers: {'X-Workspace-Request': 'web', 'X-Desktop-Launch': """ + json.dumps(local_token) + """},
-                          }).then(response => { if (response.ok) window.location.reload(); });
-                        });
-                    """)
-                if not check:
-                    return
-                selector = ".page-heading h1" if local_token else ".signin h1, .page-heading h1"
-                for _ in range(40):
-                    if window.evaluate_js(f"Boolean(document.querySelector({json.dumps(selector)}))"):
-                        rendered.set()
-                        return
-                    time.sleep(0.2)
-            finally:
+                open_webview(url, data_dir, local_token is not None, check=check)
+                return
+            except Exception:
                 if check:
-                    window.destroy()
-
-        webview.start(
-            open_workspace if check or local_token else None, gui="edgechromium",
-            private_mode=False, storage_path=os.fspath(data_dir / "webview"),
-            menu=[Menu("Settings", [MenuAction("Edit desktop settings", lambda: subprocess.Popen([
-                "notepad.exe", os.fspath(data_dir / ".env"),
-            ]))])],
+                    raise
+        if not webbrowser.open(url):
+            raise LaunchError("Windows could not open the default browser for Queryroom.")
+        ctypes.windll.user32.MessageBoxW(
+            None, "Queryroom is running in your browser. Choose OK when you’re finished to stop it.",
+            "Queryroom", 0x40,
         )
-        if check and not rendered.is_set():
-            raise RuntimeError("WebView2 did not render the Queryroom workspace.")
     finally:
         server.should_exit = True
         worker.join(timeout=10)
+
+
+def open_webview(url: str, data_dir: Path, local: bool, *, check: bool) -> None:
+    import webview
+    from webview.menu import Menu, MenuAction
+
+    window = webview.create_window(
+        "Queryroom" + (" — Local workspace" if local else ""), url,
+        width=1280, height=840, min_size=(760, 520), hidden=check,
+    )
+    rendered = threading.Event()
+
+    def check_workspace() -> None:
+        try:
+            if not window.events.loaded.wait(15):
+                return
+            selector = ".page-heading h1" if local else ".signin h1, .page-heading h1"
+            for _ in range(40):
+                if window.evaluate_js(f"Boolean(document.querySelector({json.dumps(selector)}))"):
+                    rendered.set()
+                    return
+                time.sleep(0.2)
+        finally:
+            window.destroy()
+
+    webview.start(
+        check_workspace if check else None, gui="edgechromium",
+        private_mode=False, storage_path=os.fspath(data_dir / "webview"),
+        menu=[Menu("Settings", [MenuAction("Edit desktop settings", lambda: subprocess.Popen([
+            "notepad.exe", os.fspath(data_dir / ".env"),
+        ]))])],
+    )
+    if check and not rendered.is_set():
+        raise LaunchError("WebView2 did not render the Queryroom workspace.")
 
 
 def main() -> int:
@@ -218,6 +238,7 @@ def main() -> int:
     diagnostic = parser.add_mutually_exclusive_group()
     diagnostic.add_argument("--headless", action="store_true", help="Run only the local API and UI server")
     diagnostic.add_argument("--check-desktop", action="store_true", help="Verify the UI in a hidden WebView2 window")
+    diagnostic.add_argument("--browser", action="store_true", help="Open Queryroom in your default browser")
     parser.add_argument("--data-dir", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "Queryroom")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -235,7 +256,7 @@ def main() -> int:
             if not diagnostic_only:
                 edit_configuration(
                     config,
-                    "Leave DATABASE_URL blank for the local workspace, or set your PostgreSQL workspace URL. "
+                    "Set QUERYROOM_WORKSPACE=postgresql and DATABASE_URL when you want a PostgreSQL workspace. "
                     "Save and reopen Queryroom to apply the settings.",
                 )
             return 2 if diagnostic_only else 0
@@ -252,18 +273,18 @@ def main() -> int:
             if args.headless:
                 run_server(server, listener)
                 if not server.started:
-                    raise RuntimeError("The API could not start. Check the PostgreSQL and Redis settings.")
+                    raise LaunchError("The local Queryroom server could not start.")
             else:
-                show_desktop(server, listener, args.data_dir, local_token, check=args.check_desktop)
+                show_desktop(server, listener, args.data_dir, local_token, check=args.check_desktop, browser=args.browser)
         return 0
     except Exception as error:
         messages = {
-            "settings": "Check DATABASE_URL and CREDENTIAL_KEYS in the desktop settings file.",
+            "settings": "Check that Queryroom can read and write its desktop data folder.",
             "port": f"Queryroom needs local port {args.port}. Close the other instance or choose another port.",
-            "database": connection_error(error, "postgresql"),
-            "desktop": "Could not open Queryroom. Check the database, optional Redis, and the Microsoft Edge WebView2 Runtime.",
+            "database": "Queryroom could not open its workspace. Check the desktop data folder and startup log.",
+            "desktop": "Queryroom could not open its window. Use Start-Browser.cmd to try the browser view.",
         }
-        message = messages[stage]
+        message = str(error) if isinstance(error, LaunchError) else messages[stage]
         detail = type(error).__name__
         if isinstance(error, ModuleNotFoundError) and error.name:
             detail += f" ({error.name})"
@@ -274,7 +295,10 @@ def main() -> int:
         except OSError:
             pass
         if not diagnostic_only:
-            edit_configuration(config, message)
+            ctypes.windll.user32.MessageBoxW(
+                None, f"{message}\n\nStartup log: {args.data_dir / 'startup-error.txt'}",
+                "Queryroom could not start", 0x10,
+            )
         return 1
 
 
